@@ -1,0 +1,502 @@
+package com.mybikeservicebook.app.ui.viewmodel
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.mybikeservicebook.app.data.local.SessionManager
+import com.mybikeservicebook.app.data.model.Bike
+import com.mybikeservicebook.app.data.model.BillAttachment
+import com.mybikeservicebook.app.data.model.MaintenanceReminder
+import com.mybikeservicebook.app.data.model.PendingBillUpload
+import com.mybikeservicebook.app.data.model.ReminderDueStatus
+import com.mybikeservicebook.app.data.model.ServiceRecord
+import com.mybikeservicebook.app.data.model.UserProfile
+import com.mybikeservicebook.app.data.repository.AuthRepository
+import com.mybikeservicebook.app.data.repository.BikeRepository
+import com.mybikeservicebook.app.data.repository.MediaRepository
+import com.mybikeservicebook.app.data.repository.ReminderRepository
+import com.mybikeservicebook.app.data.repository.ServiceRecordRepository
+import com.mybikeservicebook.app.domain.AnalyticsCalculator
+import com.mybikeservicebook.app.domain.ExpenseSummary
+import com.mybikeservicebook.app.domain.Formatters
+import com.mybikeservicebook.app.domain.ReminderEvaluator
+import com.mybikeservicebook.app.domain.ServiceHistoryFilter
+import com.mybikeservicebook.app.notifications.ReminderNotificationHelper
+import com.mybikeservicebook.app.util.MediaStorageHelper
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.Calendar
+
+data class MainUiState(
+    val currentUser: UserProfile? = null,
+    val bikes: List<Bike> = emptyList(),
+    val selectedBikeId: String? = null,
+    val serviceRecords: List<ServiceRecord> = emptyList(),
+    val reminders: List<MaintenanceReminder> = emptyList(),
+    val historyFilter: ServiceHistoryFilter = ServiceHistoryFilter(),
+    val reportYear: Int = Calendar.getInstance().get(Calendar.YEAR),
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val successMessage: String? = null
+) {
+    val selectedBike: Bike?
+        get() = bikes.firstOrNull { it.id == selectedBikeId } ?: bikes.firstOrNull()
+
+    val filteredRecords: List<ServiceRecord>
+        get() = AnalyticsCalculator.filterRecords(serviceRecords, historyFilter)
+
+    val bikeReminders: List<MaintenanceReminder>
+        get() {
+            val activeId = selectedBike?.id ?: return emptyList()
+            val currentKm = selectedBike?.currentKilometer ?: 0L
+            val now = System.currentTimeMillis()
+            return reminders
+                .filter { it.bikeId == activeId }
+                .sortedWith(
+                    compareBy<MaintenanceReminder> {
+                        statusPriority(ReminderEvaluator.evaluateStatus(it, currentKm, now))
+                    }
+                        .thenBy { it.targetDateMillis ?: Long.MAX_VALUE }
+                        .thenBy { it.targetKilometer ?: Long.MAX_VALUE }
+                )
+        }
+
+    val alertBadgeCount: Int
+        get() {
+            val now = System.currentTimeMillis()
+            val bikeMap = bikes.associateBy { it.id }
+            return reminders.count { reminder ->
+                if (reminder.isCompleted) return@count false
+                val bike = bikeMap[reminder.bikeId] ?: return@count false
+                val status = ReminderEvaluator.evaluateStatus(reminder, bike.currentKilometer, now)
+                status == ReminderDueStatus.OVERDUE || status == ReminderDueStatus.DUE_SOON
+            }
+        }
+
+    val expenseSummary: ExpenseSummary
+        get() = AnalyticsCalculator.computeExpenseSummary(serviceRecords, reportYear)
+
+    private fun statusPriority(status: ReminderDueStatus): Int = when (status) {
+        ReminderDueStatus.OVERDUE -> 0
+        ReminderDueStatus.DUE_SOON -> 1
+        ReminderDueStatus.SCHEDULED -> 2
+        ReminderDueStatus.COMPLETED -> 3
+    }
+}
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val authRepository = AuthRepository()
+    private val mediaRepository = MediaRepository()
+    private val bikeRepository = BikeRepository(mediaRepository)
+    private val recordRepository = ServiceRecordRepository(mediaRepository)
+    private val reminderRepository = ReminderRepository()
+
+    private val _uiState = MutableStateFlow(MainUiState())
+    val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    init {
+        SessionManager.init(application)
+        val existingUser = SessionManager.currentUser.value
+        _uiState.update {
+            it.copy(
+                currentUser = existingUser,
+                selectedBikeId = SessionManager.getSelectedBikeId()
+            )
+        }
+        if (existingUser != null) {
+            refreshAll()
+        }
+    }
+
+    fun clearMessages() {
+        _uiState.update { it.copy(errorMessage = null, successMessage = null) }
+    }
+
+    fun testNeonConnection() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, successMessage = null) }
+            authRepository.testConnection()
+                .onSuccess { ok ->
+                    if (ok) {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                successMessage = "Neon PostgreSQL connection verified"
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                errorMessage = "Neon DB responded unexpectedly to health check"
+                            )
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = err.message ?: "Cannot reach Neon PostgreSQL"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun signIn(email: String, password: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, successMessage = null) }
+            authRepository.signIn(email, password)
+                .onSuccess { user ->
+                    _uiState.update {
+                        it.copy(
+                            currentUser = user,
+                            isLoading = false,
+                            successMessage = "Signed in to Neon Garage"
+                        )
+                    }
+                    refreshAll()
+                    ReminderNotificationHelper.triggerImmediateCheck(getApplication())
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = err.message ?: "Sign in failed")
+                    }
+                }
+        }
+    }
+
+    fun register(name: String, email: String, password: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, successMessage = null) }
+            authRepository.register(name, email, password)
+                .onSuccess { user ->
+                    _uiState.update {
+                        it.copy(
+                            currentUser = user,
+                            bikes = emptyList(),
+                            selectedBikeId = null,
+                            serviceRecords = emptyList(),
+                            reminders = emptyList(),
+                            isLoading = false,
+                            successMessage = "Account created in Neon DB"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = err.message ?: "Registration failed")
+                    }
+                }
+        }
+    }
+
+    fun requestPasswordReset(email: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, successMessage = null) }
+            authRepository.requestPasswordReset(email)
+                .onSuccess { code ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            successMessage = "Verification code generated (valid 15 min): $code"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = err.message ?: "Could not request reset")
+                    }
+                }
+        }
+    }
+
+    fun resetPassword(email: String, code: String, newPassword: String, onDone: () -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, successMessage = null) }
+            authRepository.resetPassword(email, code, newPassword)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            successMessage = "Password updated successfully. You can now sign in."
+                        )
+                    }
+                    onDone()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = err.message ?: "Password reset failed")
+                    }
+                }
+        }
+    }
+
+    fun signOut() {
+        authRepository.signOut()
+        _uiState.value = MainUiState()
+    }
+
+    fun refreshAll() {
+        val user = _uiState.value.currentUser ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            val bikesResult = bikeRepository.getBikes(user.uid)
+            val remindersResult = reminderRepository.getAllForUser(user.uid)
+
+            bikesResult.onSuccess { bikes ->
+                val savedId = _uiState.value.selectedBikeId ?: SessionManager.getSelectedBikeId()
+                val activeBikeId = bikes.firstOrNull { it.id == savedId }?.id ?: bikes.firstOrNull()?.id
+                SessionManager.saveSelectedBikeId(activeBikeId)
+
+                val recordsResult = if (activeBikeId != null) {
+                    recordRepository.getRecordsForBike(user.uid, activeBikeId)
+                } else {
+                    Result.success(emptyList())
+                }
+
+                _uiState.update {
+                    it.copy(
+                        bikes = bikes,
+                        selectedBikeId = activeBikeId,
+                        serviceRecords = recordsResult.getOrDefault(emptyList()),
+                        reminders = remindersResult.getOrDefault(emptyList()),
+                        isLoading = false,
+                        errorMessage = recordsResult.exceptionOrNull()?.message
+                            ?: remindersResult.exceptionOrNull()?.message
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = err.message ?: "Failed to load bikes from Neon DB"
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectBike(bikeId: String) {
+        val user = _uiState.value.currentUser ?: return
+        SessionManager.saveSelectedBikeId(bikeId)
+        _uiState.update {
+            it.copy(selectedBikeId = bikeId, historyFilter = ServiceHistoryFilter(), isLoading = true)
+        }
+        viewModelScope.launch {
+            recordRepository.getRecordsForBike(user.uid, bikeId)
+                .onSuccess { records ->
+                    _uiState.update { it.copy(serviceRecords = records, isLoading = false) }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = err.message ?: "Failed to load records")
+                    }
+                }
+        }
+    }
+
+    fun saveBike(context: Context, bike: Bike, newPhotoUri: Uri?, onSaved: () -> Unit) {
+        val user = _uiState.value.currentUser ?: run {
+            _uiState.update { it.copy(errorMessage = "You must be signed in") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            bikeRepository.saveBike(context, user.uid, bike, newPhotoUri)
+                .onSuccess { saved ->
+                    SessionManager.saveSelectedBikeId(saved.id)
+                    _uiState.update {
+                        it.copy(
+                            selectedBikeId = saved.id,
+                            successMessage = "${saved.displayName} saved"
+                        )
+                    }
+                    refreshAll()
+                    ReminderNotificationHelper.triggerImmediateCheck(getApplication())
+                    onSaved()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = err.message ?: "Failed to save bike")
+                    }
+                }
+        }
+    }
+
+    fun deleteBike(bikeId: String) {
+        val user = _uiState.value.currentUser ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            bikeRepository.deleteBike(user.uid, bikeId)
+                .onSuccess {
+                    if (_uiState.value.selectedBikeId == bikeId) {
+                        SessionManager.saveSelectedBikeId(null)
+                        _uiState.update { it.copy(selectedBikeId = null) }
+                    }
+                    _uiState.update { it.copy(successMessage = "Bike removed from garage") }
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = err.message ?: "Failed to remove bike")
+                    }
+                }
+        }
+    }
+
+    fun updateOdometer(bikeId: String, newKilometer: Long) {
+        val user = _uiState.value.currentUser ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            bikeRepository.updateOdometer(user.uid, bikeId, newKilometer)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(successMessage = "Odometer updated to ${Formatters.km(newKilometer)}")
+                    }
+                    refreshAll()
+                    ReminderNotificationHelper.triggerImmediateCheck(getApplication())
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = err.message ?: "Failed to update odometer")
+                    }
+                }
+        }
+    }
+
+    fun saveServiceRecord(
+        context: Context,
+        record: ServiceRecord,
+        pendingUploads: List<PendingBillUpload>,
+        removedBills: List<BillAttachment>,
+        onSaved: () -> Unit
+    ) {
+        val user = _uiState.value.currentUser ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            recordRepository.saveRecord(context, user.uid, record, pendingUploads, removedBills)
+                .onSuccess {
+                    _uiState.update { it.copy(successMessage = "Service record saved to Neon DB") }
+                    refreshAll()
+                    ReminderNotificationHelper.triggerImmediateCheck(getApplication())
+                    onSaved()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = err.message ?: "Failed to save service record"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun deleteServiceRecord(record: ServiceRecord, onDeleted: () -> Unit = {}) {
+        val user = _uiState.value.currentUser ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            recordRepository.deleteRecord(user.uid, record.id)
+                .onSuccess {
+                    _uiState.update { it.copy(successMessage = "Service record deleted") }
+                    refreshAll()
+                    onDeleted()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = err.message ?: "Failed to delete record")
+                    }
+                }
+        }
+    }
+
+    fun downloadAndOpenBill(context: Context, attachment: BillAttachment) {
+        val user = _uiState.value.currentUser ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            mediaRepository.downloadToFile(context, user.uid, attachment)
+                .onSuccess { file ->
+                    _uiState.update { it.copy(isLoading = false) }
+                    MediaStorageHelper.openAttachment(
+                        context,
+                        attachment.copy(storagePath = file.absolutePath)
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = err.message ?: "Failed to download bill")
+                    }
+                }
+        }
+    }
+
+    fun saveReminder(reminder: MaintenanceReminder, onSaved: () -> Unit) {
+        val user = _uiState.value.currentUser ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            reminderRepository.saveReminder(user.uid, reminder)
+                .onSuccess {
+                    _uiState.update { it.copy(successMessage = "Reminder saved") }
+                    refreshAll()
+                    ReminderNotificationHelper.triggerImmediateCheck(getApplication())
+                    onSaved()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = err.message ?: "Failed to save reminder")
+                    }
+                }
+        }
+    }
+
+    fun toggleReminderCompleted(reminder: MaintenanceReminder, completed: Boolean) {
+        val user = _uiState.value.currentUser ?: return
+        viewModelScope.launch {
+            reminderRepository.setCompleted(user.uid, reminder.id, completed)
+                .onSuccess { refreshAll() }
+                .onFailure { err ->
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Failed to update reminder") }
+                }
+        }
+    }
+
+    fun toggleReminderNotification(reminder: MaintenanceReminder, enabled: Boolean) {
+        val user = _uiState.value.currentUser ?: return
+        viewModelScope.launch {
+            reminderRepository.setNotificationsEnabled(user.uid, reminder.id, enabled)
+                .onSuccess { refreshAll() }
+                .onFailure { err ->
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Failed to update alert setting") }
+                }
+        }
+    }
+
+    fun deleteReminder(reminder: MaintenanceReminder) {
+        val user = _uiState.value.currentUser ?: return
+        viewModelScope.launch {
+            reminderRepository.deleteReminder(user.uid, reminder.id)
+                .onSuccess {
+                    _uiState.update { it.copy(successMessage = "Reminder deleted") }
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(errorMessage = err.message ?: "Failed to delete reminder") }
+                }
+        }
+    }
+
+    fun updateHistoryFilter(filter: ServiceHistoryFilter) {
+        _uiState.update { it.copy(historyFilter = filter) }
+    }
+
+    fun setReportYear(year: Int) {
+        _uiState.update { it.copy(reportYear = year.coerceIn(2000, 2100)) }
+    }
+}

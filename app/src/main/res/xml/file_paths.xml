@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="camera_captures"
+        path="captures/" />
+    <cache-path
+        name="bill_downloads"
+        path="bills/" />
+    <files-path
+        name="internal_bikes"
+        path="bikes/" />
+    <files-path
+        name="internal_bills"
+        path="bills/" />
+    <external-files-path
+        name="external_bills"
+        path="Bills/" />
+</paths>
