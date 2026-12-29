@@ -255,6 +255,13 @@ fun RemindersScreen(
                 onSaveReminder(reminder) {
                     editingReminder = null
                     onDismissAddDialog()
+                    if (
+                        reminder.notificationsEnabled &&
+                        !hasNotifPermission &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    ) {
+                        permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
                 }
             }
         )
@@ -391,7 +398,7 @@ private fun ReminderFormDialog(
                             error = "Target kilometer must be a positive number"
                         else -> {
                             onSave(
-                                (existing ?: MaintenanceReminder(bikeId = bike.id)).copy(
+                                (existing ?: MaintenanceReminder(id = "", bikeId = bike.id)).copy(
                                     bikeId = bike.id,
                                     category = category.name,
                                     title = trimmedTitle,

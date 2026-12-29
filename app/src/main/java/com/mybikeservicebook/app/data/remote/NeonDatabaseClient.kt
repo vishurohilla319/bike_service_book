@@ -18,7 +18,9 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.SocketTimeoutException
+import java.net.URLEncoder
 import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
@@ -27,11 +29,97 @@ class NeonDatabaseException(message: String, cause: Throwable? = null) : Excepti
 /**
  * Prefers IPv4 addresses ahead of IPv6 to prevent hang/reset errors on mobile networks
  * where IPv6 routes to AWS us-east-2 poolers intermittently drop TLS handshakes.
+ * When carrier/system DNS fails (common intermittently on 5G/mobile data), falls back to
+ * DNS-over-HTTPS via direct IPs (1.1.1.1 / 8.8.8.8) and finally to last-known cached IPs.
  */
-private object PreferIpv4Dns : Dns {
+private object ResilientNeonDns : Dns {
+    private const val CACHE_TTL_MILLIS = 24L * 60L * 60L * 1000L // 24 hours
+    private val gson = Gson()
+    private val cache = ConcurrentHashMap<String, CachedEntry>()
+
+    private data class CachedEntry(
+        val addresses: List<InetAddress>,
+        val storedAtMillis: Long
+    )
+
+    private val dohClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
+        .build()
+
     override fun lookup(hostname: String): List<InetAddress> {
-        val addresses = Dns.SYSTEM.lookup(hostname)
-        return addresses.sortedBy { if (it is Inet4Address) 0 else 1 }
+        val systemError = try {
+            val addresses = Dns.SYSTEM.lookup(hostname)
+                .sortedBy { if (it is Inet4Address) 0 else 1 }
+            if (addresses.isNotEmpty()) {
+                cache[hostname] = CachedEntry(addresses, System.currentTimeMillis())
+                return addresses
+            }
+            null
+        } catch (e: UnknownHostException) {
+            e
+        }
+
+        val dohAddresses = resolveViaDoh(hostname)
+        if (dohAddresses.isNotEmpty()) {
+            cache[hostname] = CachedEntry(dohAddresses, System.currentTimeMillis())
+            return dohAddresses
+        }
+
+        val cached = cache[hostname]
+        if (cached != null && System.currentTimeMillis() - cached.storedAtMillis <= CACHE_TTL_MILLIS) {
+            return cached.addresses
+        }
+
+        throw systemError ?: UnknownHostException("Unable to resolve host: $hostname")
+    }
+
+    private fun resolveViaDoh(hostname: String): List<InetAddress> {
+        val encoded = URLEncoder.encode(hostname, "UTF-8")
+        val endpoints = listOf(
+            "https://1.1.1.1/dns-query?name=$encoded&type=A",
+            "https://8.8.8.8/resolve?name=$encoded&type=A"
+        )
+        for (url in endpoints) {
+            val addresses = runCatching { queryDohEndpoint(url, hostname) }.getOrNull()
+            if (!addresses.isNullOrEmpty()) return addresses
+        }
+        return emptyList()
+    }
+
+    private fun queryDohEndpoint(url: String, hostname: String): List<InetAddress> {
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("Accept", "application/dns-json")
+            .get()
+            .build()
+        dohClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return emptyList()
+            val body = response.body?.string().orEmpty()
+            val root = gson.fromJson(body, JsonObject::class.java) ?: return emptyList()
+            if (root.getInt("Status") != 0) return emptyList()
+            val answers = root.getAsJsonArray("Answer") ?: return emptyList()
+            return answers.mapNotNull { el ->
+                val obj = if (el.isJsonObject) el.asJsonObject else return@mapNotNull null
+                if (obj.getInt("type") != 1) return@mapNotNull null // IPv4 A record only
+                val ip = obj.getStringOrNull("data")?.trim() ?: return@mapNotNull null
+                val raw = parseIpv4Literal(ip) ?: return@mapNotNull null
+                InetAddress.getByAddress(hostname, raw)
+            }
+        }
+    }
+
+    private fun parseIpv4Literal(ip: String): ByteArray? {
+        val parts = ip.split('.')
+        if (parts.size != 4) return null
+        val bytes = ByteArray(4)
+        for (i in 0..3) {
+            val value = parts[i].toIntOrNull() ?: return null
+            if (value !in 0..255) return null
+            bytes[i] = value.toByte()
+        }
+        return bytes
     }
 }
 
@@ -41,7 +129,7 @@ object NeonDatabaseClient {
     private const val MAX_ATTEMPTS = 3
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .dns(PreferIpv4Dns)
+        .dns(ResilientNeonDns)
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)

@@ -757,13 +757,14 @@ class ReminderRepository {
                 )
             )
         } else {
-            NeonDatabaseClient.execute(
+            val updatedRows = NeonDatabaseClient.query(
                 sql = """
                     UPDATE maintenance_reminders SET
                         category = $1, title = $2, target_date_millis = $3,
                         target_kilometer = $4, interval_kilometer = $5, notes = $6,
                         notifications_enabled = $7, is_completed = $8, updated_at = $9
                     WHERE id = $10 AND user_id = $11
+                    RETURNING id
                 """.trimIndent(),
                 params = listOf(
                     reminder.category, reminder.title.trim(), reminder.targetDateMillis,
@@ -771,6 +772,9 @@ class ReminderRepository {
                     reminder.notificationsEnabled, reminder.isCompleted, now, id, userId
                 )
             )
+            if (updatedRows.isEmpty()) {
+                throw IllegalStateException("Reminder could not be updated. Please refresh and try again.")
+            }
         }
 
         reminder.copy(

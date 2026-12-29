@@ -41,6 +41,7 @@ data class MainUiState(
     val historyFilter: ServiceHistoryFilter = ServiceHistoryFilter(),
     val reportYear: Int = Calendar.getInstance().get(Calendar.YEAR),
     val isLoading: Boolean = false,
+    val loadError: String? = null,
     val errorMessage: String? = null,
     val successMessage: String? = null
 ) {
@@ -246,7 +247,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshAll() {
         val user = _uiState.value.currentUser ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            _uiState.update { it.copy(isLoading = true, loadError = null, errorMessage = null) }
             val bikesResult = bikeRepository.getBikes(user.uid)
             val remindersResult = reminderRepository.getAllForUser(user.uid)
 
@@ -268,15 +269,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         serviceRecords = recordsResult.getOrDefault(emptyList()),
                         reminders = remindersResult.getOrDefault(emptyList()),
                         isLoading = false,
+                        loadError = null,
                         errorMessage = recordsResult.exceptionOrNull()?.message
                             ?: remindersResult.exceptionOrNull()?.message
                     )
                 }
             }.onFailure { err ->
+                val message = err.message ?: "Failed to load bikes from Neon DB"
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = err.message ?: "Failed to load bikes from Neon DB"
+                        loadError = if (it.bikes.isEmpty()) message else null,
+                        errorMessage = message
                     )
                 }
             }

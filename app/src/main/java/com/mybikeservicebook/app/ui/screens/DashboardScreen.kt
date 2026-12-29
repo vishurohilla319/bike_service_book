@@ -25,12 +25,14 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +72,9 @@ fun DashboardScreen(
     selectedBike: Bike?,
     records: List<ServiceRecord>,
     reminders: List<MaintenanceReminder>,
+    isLoading: Boolean,
+    loadError: String?,
+    onRetry: () -> Unit,
     onAddBike: () -> Unit,
     onEditBike: (Bike) -> Unit,
     onDeleteBike: (Bike) -> Unit,
@@ -96,20 +101,50 @@ fun DashboardScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Your garage is empty", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Add your motorcycle to track services, spare parts, bills, and maintenance alerts.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Button(
-                        onClick = onAddBike,
-                        colors = ButtonDefaults.buttonColors(containerColor = AppColors.Navy)
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Add First Bike")
+                    when {
+                        isLoading -> {
+                            CircularProgressIndicator(color = AppColors.Navy)
+                            Text("Loading your garage...", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Connecting to Neon PostgreSQL to sync your bikes and reminders.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        !loadError.isNullOrBlank() -> {
+                            Text("Could not load garage", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                loadError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Button(
+                                onClick = onRetry,
+                                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Navy)
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Retry")
+                            }
+                        }
+                        else -> {
+                            Text("Your garage is empty", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Add your motorcycle to track services, spare parts, bills, and maintenance alerts.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Button(
+                                onClick = onAddBike,
+                                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Navy)
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Add First Bike")
+                            }
+                        }
                     }
                 }
             }
