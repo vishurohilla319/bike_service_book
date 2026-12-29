@@ -28,8 +28,8 @@ android {
         applicationId = "com.mybikeservicebook.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "2.0.1"
+        versionCode = 4
+        versionName = "2.0.2"
 
         buildConfigField("String", "NEON_SQL_URL", buildConfigString("NEON_SQL_URL"))
         buildConfigField("String", "NEON_CONNECTION_STRING", buildConfigString("NEON_CONNECTION_STRING"))

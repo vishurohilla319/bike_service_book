@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.mybikeservicebook.app.data.model.Bike
@@ -321,18 +324,22 @@ fun AddEditRecordScreen(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1.3f)
                     )
-                    OutlinedButton(onClick = {
-                        val qty = newPartQty.toIntOrNull()?.coerceAtLeast(1) ?: 1
-                        val price = newPartPrice.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-                        if (newPartName.isNotBlank()) {
-                            spareParts.add(SparePart(name = newPartName.trim(), quantity = qty, unitPrice = price))
-                            newPartName = ""
-                            newPartQty = "1"
-                            newPartPrice = ""
-                        }
-                    }) {
-                        Icon(Icons.Filled.Add, contentDescription = null)
-                        Text("Add")
+                    OutlinedButton(
+                        onClick = {
+                            val qty = newPartQty.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                            val price = newPartPrice.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                            if (newPartName.isNotBlank()) {
+                                spareParts.add(SparePart(name = newPartName.trim(), quantity = qty, unitPrice = price))
+                                newPartName = ""
+                                newPartQty = "1"
+                                newPartPrice = ""
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -382,7 +389,10 @@ fun AddEditRecordScreen(
 
         item {
             ElevatedSectionCard(title = "Service Bills (JPG, JPEG, PNG, PDF)") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedButton(
                         onClick = {
                             if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -395,24 +405,48 @@ fun AddEditRecordScreen(
                                 cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                             }
                         },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(" Camera")
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Camera",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     OutlinedButton(
                         onClick = { galleryLauncher.launch("image/*") },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(" Gallery")
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Gallery",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     OutlinedButton(
                         onClick = { pdfLauncher.launch(arrayOf("application/pdf")) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(" PDF")
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "PDF",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 

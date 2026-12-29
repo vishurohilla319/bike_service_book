@@ -34,6 +34,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,7 +72,7 @@ fun RemindersScreen(
     reminders: List<MaintenanceReminder>,
     showAddDialog: Boolean,
     onDismissAddDialog: () -> Unit,
-    onSaveReminder: (MaintenanceReminder, () -> Unit) -> Unit,
+    onSaveReminder: (MaintenanceReminder, () -> Unit, (String) -> Unit) -> Unit,
     onToggleCompleted: (MaintenanceReminder, Boolean) -> Unit,
     onToggleNotification: (MaintenanceReminder, Boolean) -> Unit,
     onDeleteReminder: (MaintenanceReminder) -> Unit
@@ -244,25 +245,42 @@ fun RemindersScreen(
     }
 
     if (showAddDialog || editingReminder != null) {
+        var isSaving by remember { mutableStateOf(false) }
+        var saveError by remember { mutableStateOf<String?>(null) }
         ReminderFormDialog(
             bike = selectedBike,
             existing = editingReminder,
+            isSaving = isSaving,
+            externalError = saveError,
+            onClearExternalError = { saveError = null },
             onDismiss = {
-                editingReminder = null
-                onDismissAddDialog()
-            },
-            onSave = { reminder ->
-                onSaveReminder(reminder) {
+                if (!isSaving) {
                     editingReminder = null
                     onDismissAddDialog()
-                    if (
-                        reminder.notificationsEnabled &&
-                        !hasNotifPermission &&
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                    ) {
-                        permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
                 }
+            },
+            onSave = { reminder ->
+                isSaving = true
+                saveError = null
+                onSaveReminder(
+                    reminder,
+                    {
+                        isSaving = false
+                        editingReminder = null
+                        onDismissAddDialog()
+                        if (
+                            reminder.notificationsEnabled &&
+                            !hasNotifPermission &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                        ) {
+                            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    },
+                    { message ->
+                        isSaving = false
+                        saveError = message
+                    }
+                )
             }
         )
     }
@@ -272,6 +290,9 @@ fun RemindersScreen(
 private fun ReminderFormDialog(
     bike: Bike,
     existing: MaintenanceReminder?,
+    isSaving: Boolean,
+    externalError: String?,
+    onClearExternalError: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (MaintenanceReminder) -> Unit
 ) {
@@ -289,6 +310,7 @@ private fun ReminderFormDialog(
     var notificationsEnabled by remember { mutableStateOf(existing?.notificationsEnabled ?: true) }
     var error by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
+    val displayError = error ?: externalError
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -376,9 +398,9 @@ private fun ReminderFormDialog(
                     Switch(checked = notificationsEnabled, onCheckedChange = { notificationsEnabled = it })
                 }
 
-                if (!error.isNullOrBlank()) {
+                if (!displayError.isNullOrBlank()) {
                     Text(
-                        text = error!!,
+                        text = displayError,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -387,7 +409,9 @@ private fun ReminderFormDialog(
         },
         confirmButton = {
             Button(
+                enabled = !isSaving,
                 onClick = {
+                    onClearExternalError()
                     val trimmedTitle = title.trim()
                     val parsedTargetKm = targetKmText.toLongOrNull()
                     when {
@@ -414,11 +438,19 @@ private fun ReminderFormDialog(
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = AppColors.Navy)
             ) {
-                Text("Save")
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        color = AppColors.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                } else {
+                    Text("Save")
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(enabled = !isSaving, onClick = onDismiss) { Text("Cancel") }
         }
     )
 

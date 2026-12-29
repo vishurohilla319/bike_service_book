@@ -441,21 +441,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveReminder(reminder: MaintenanceReminder, onSaved: () -> Unit) {
-        val user = _uiState.value.currentUser ?: return
+    fun saveReminder(
+        reminder: MaintenanceReminder,
+        onSaved: () -> Unit,
+        onError: (String) -> Unit = {}
+    ) {
+        val user = _uiState.value.currentUser ?: run {
+            val msg = "You must be signed in to save a reminder"
+            _uiState.update { it.copy(errorMessage = msg) }
+            onError(msg)
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             reminderRepository.saveReminder(user.uid, reminder)
-                .onSuccess {
-                    _uiState.update { it.copy(successMessage = "Reminder saved") }
+                .onSuccess { saved ->
+                    _uiState.update { state ->
+                        val updatedList = if (state.reminders.any { it.id == saved.id }) {
+                            state.reminders.map { if (it.id == saved.id) saved else it }
+                        } else {
+                            state.reminders + saved
+                        }
+                        state.copy(
+                            reminders = updatedList,
+                            isLoading = false,
+                            successMessage = "Reminder saved"
+                        )
+                    }
                     refreshAll()
                     ReminderNotificationHelper.triggerImmediateCheck(getApplication())
                     onSaved()
                 }
                 .onFailure { err ->
+                    val message = err.message ?: "Failed to save reminder"
                     _uiState.update {
-                        it.copy(isLoading = false, errorMessage = err.message ?: "Failed to save reminder")
+                        it.copy(isLoading = false, errorMessage = message)
                     }
+                    onError(message)
                 }
         }
     }
