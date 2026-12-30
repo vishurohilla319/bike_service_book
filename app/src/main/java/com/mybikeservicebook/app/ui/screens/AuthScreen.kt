@@ -96,7 +96,7 @@ fun AuthScreen(
         ) {
             Icon(
                 imageVector = Icons.Filled.TwoWheeler,
-                contentDescription = "My Bike Service Book",
+                contentDescription = "SERVICE BOOK",
                 tint = AppColors.AccentOrange,
                 modifier = Modifier.size(38.dp)
             )
@@ -104,7 +104,7 @@ fun AuthScreen(
 
         Spacer(Modifier.height(14.dp))
         Text(
-            text = "My Bike Service Book",
+            text = "SERVICE BOOK",
             style = MaterialTheme.typography.headlineSmall,
             color = AppColors.Navy
         )

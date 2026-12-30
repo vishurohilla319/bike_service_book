@@ -153,7 +153,7 @@ fun BikeServiceBookRoot(viewModel: MainViewModel = viewModel()) {
                                         MainTab.HISTORY.route -> "Service History"
                                         MainTab.REMINDERS.route -> "Service Reminders"
                                         MainTab.REPORTS.route -> "Expense Reports"
-                                        else -> "My Bike Service Book"
+                                        else -> "SERVICE BOOK"
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1,
@@ -208,7 +208,7 @@ fun BikeServiceBookRoot(viewModel: MainViewModel = viewModel()) {
                                 currentRoute == "add_record" -> "Add Service Record"
                                 currentRoute.startsWith("edit_record/") -> "Edit Service Record"
                                 currentRoute.startsWith("record_details/") -> "Service Record"
-                                else -> "My Bike Service Book"
+                                else -> "SERVICE BOOK"
                             },
                             style = MaterialTheme.typography.titleMedium
                         )
@@ -433,7 +433,7 @@ fun BikeServiceBookRoot(viewModel: MainViewModel = viewModel()) {
             onDismissRequest = { showSignOutDialog = false },
             title = { Text("Sign Out?") },
             text = {
-                Text("Signed in as ${state.currentUser?.email.orEmpty()}. Sign out of My Bike Service Book?")
+                Text("Signed in as ${state.currentUser?.email.orEmpty()}. Sign out of SERVICE BOOK?")
             },
             confirmButton = {
                 TextButton(onClick = {
