@@ -12,6 +12,7 @@ object SessionManager {
     private const val KEY_UID = "user_uid"
     private const val KEY_EMAIL = "user_email"
     private const val KEY_NAME = "user_name"
+    private const val KEY_AUTH_TOKEN = "auth_session_token"
     private const val KEY_SELECTED_BIKE_ID = "selected_bike_id"
 
     private var prefs: SharedPreferences? = null
@@ -30,12 +31,19 @@ object SessionManager {
         }
     }
 
-    fun saveSession(user: UserProfile) {
-        prefs?.edit()
+    fun getSessionToken(): String? = prefs?.getString(KEY_AUTH_TOKEN, null)?.takeIf { it.isNotBlank() }
+
+    fun saveSession(user: UserProfile, sessionToken: String? = null) {
+        val editor = prefs?.edit()
             ?.putString(KEY_UID, user.uid)
             ?.putString(KEY_NAME, user.displayName)
             ?.putString(KEY_EMAIL, user.email)
-            ?.apply()
+        if (sessionToken.isNullOrBlank()) {
+            editor?.remove(KEY_AUTH_TOKEN)
+        } else {
+            editor?.putString(KEY_AUTH_TOKEN, sessionToken)
+        }
+        editor?.apply()
         _currentUser.value = user
     }
 
@@ -44,6 +52,7 @@ object SessionManager {
             ?.remove(KEY_UID)
             ?.remove(KEY_NAME)
             ?.remove(KEY_EMAIL)
+            ?.remove(KEY_AUTH_TOKEN)
             ?.remove(KEY_SELECTED_BIKE_ID)
             ?.apply()
         _currentUser.value = null

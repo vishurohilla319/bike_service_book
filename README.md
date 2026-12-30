@@ -21,7 +21,13 @@ Add your Neon credentials to `local.properties` (already gitignored):
 sdk.dir=/opt/android-sdk
 NEON_SQL_URL=https://<your-neon-pooler-host>/sql
 NEON_CONNECTION_STRING=postgresql://<user>:<password>@<your-neon-pooler-host>/<db>?sslmode=require
+# Optional overrides (defaults are configured in app/build.gradle.kts)
+NEON_AUTH_URL=https://<your-branch-auth-host>/neondb/auth
+NEON_JWKS_URL=https://<your-branch-auth-host>/neondb/auth/.well-known/jwks.json
+NEON_AUTH_ORIGIN=http://localhost:3000
 ```
+
+> **Neon Console Checklist**: Under **Settings → Better Auth**, enable **Sign-up with Email**, **Sign-in with Email**, **Verify at Sign-up → Verification code** (6-digit OTP), and **Revoke sessions on password reset**. Before disabling **Allow Localhost** for production, add your app domain to **Trusted Domains** and set `NEON_AUTH_ORIGIN` to match it.
 
 Then build via Android Studio or CLI:
 

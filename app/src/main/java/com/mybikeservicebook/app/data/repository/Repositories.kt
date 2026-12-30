@@ -16,6 +16,9 @@ import com.mybikeservicebook.app.data.model.ServiceRecord
 import com.mybikeservicebook.app.data.model.SparePart
 import com.mybikeservicebook.app.data.model.UserProfile
 import com.mybikeservicebook.app.data.remote.NEON_FILE_SCHEME
+import com.mybikeservicebook.app.data.remote.NeonAuthClient
+import com.mybikeservicebook.app.data.remote.NeonAuthException
+import com.mybikeservicebook.app.data.remote.NeonAuthUser
 import com.mybikeservicebook.app.data.remote.NeonDatabaseClient
 import com.mybikeservicebook.app.data.remote.getBooleanOrDefault
 import com.mybikeservicebook.app.data.remote.getDoubleOrZero
@@ -26,20 +29,34 @@ import com.mybikeservicebook.app.data.remote.getStringOrEmpty
 import com.mybikeservicebook.app.data.remote.getStringOrNull
 import com.mybikeservicebook.app.domain.Validators
 import com.mybikeservicebook.app.util.MediaStorageHelper
-import com.mybikeservicebook.app.util.PasswordHasher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.security.SecureRandom
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.TimeUnit
+
+sealed interface SignUpOutcome {
+    data class SignedIn(val profile: UserProfile) : SignUpOutcome
+    data class VerificationRequired(val email: String, val infoMessage: String) : SignUpOutcome
+}
+
+sealed interface VerifyEmailOutcome {
+    data class SignedIn(val profile: UserProfile) : VerifyEmailOutcome
+    data class VerifiedNeedsSignIn(val email: String) : VerifyEmailOutcome
+}
 
 class AuthRepository {
 
-    suspend fun testConnection(): Result<Boolean> = runCatching {
-        NeonDatabaseClient.testConnection()
+    suspend fun testConnection(): Result<String> = runCatching {
+        val dbOk = if (NeonDatabaseClient.isConfigured) NeonDatabaseClient.testConnection() else null
+        val authOk = NeonAuthClient.checkHealth()
+        when {
+            dbOk == true && authOk -> "Neon PostgreSQL and Better Auth are both reachable."
+            dbOk == false -> throw IllegalStateException("Neon DB responded unexpectedly to health check.")
+            !authOk -> throw IllegalStateException("Neon Auth responded unexpectedly to health check.")
+            else -> "Neon Better Auth is reachable (set NEON_SQL_URL and NEON_CONNECTION_STRING in local.properties for DB)."
+        }
     }
 
     suspend fun signIn(email: String, password: String): Result<UserProfile> = runCatching {
@@ -47,131 +64,150 @@ class AuthRepository {
         require(Validators.isValidEmail(cleanEmail)) { "Enter a valid email address" }
         require(password.isNotBlank()) { "Password is required" }
 
-        val rows = NeonDatabaseClient.query(
-            sql = """
-                SELECT id, display_name, email, password_hash, created_at, updated_at
-                FROM users
-                WHERE email = $1
-                LIMIT 1
-            """.trimIndent(),
-            params = listOf(cleanEmail)
-        )
-        val row = rows.firstOrNull()
-            ?: throw IllegalArgumentException("No account found for $cleanEmail")
-        val storedHash = row.getStringOrEmpty("password_hash")
-        require(PasswordHasher.verify(password, storedHash)) { "Incorrect password" }
+        val result = NeonAuthClient.signInEmail(cleanEmail, password)
+        if (!result.user.emailVerified) {
+            runCatching { NeonAuthClient.sendVerificationOtp(cleanEmail) }
+            throw NeonAuthException(
+                "Please verify your email address with the 6-digit code sent to $cleanEmail.",
+                code = "EMAIL_NOT_VERIFIED"
+            )
+        }
 
-        val profile = UserProfile(
-            uid = row.getStringOrEmpty("id"),
-            displayName = row.getStringOrEmpty("display_name"),
-            email = row.getStringOrEmpty("email"),
-            createdAt = row.getLongOrZero("created_at"),
-            updatedAt = row.getLongOrZero("updated_at")
-        )
-        SessionManager.saveSession(profile)
+        val profile = resolveLinkedUserProfile(result.user)
+        SessionManager.saveSession(profile, result.token)
         profile
     }
 
-    suspend fun register(displayName: String, email: String, password: String): Result<UserProfile> = runCatching {
+    suspend fun register(displayName: String, email: String, password: String): Result<SignUpOutcome> = runCatching {
         val cleanName = displayName.trim()
         val cleanEmail = email.trim().lowercase(Locale.ROOT)
         require(cleanName.length >= 2) { "Enter your name (at least 2 characters)" }
         require(Validators.isValidEmail(cleanEmail)) { "Enter a valid email address" }
-        require(password.length >= 6) { "Password must be at least 6 characters" }
+        require(password.length >= 8) { "Password must be at least 8 characters" }
 
-        val existing = NeonDatabaseClient.query(
-            sql = "SELECT id FROM users WHERE email = $1 LIMIT 1",
-            params = listOf(cleanEmail)
-        )
-        if (existing.isNotEmpty()) {
-            throw IllegalArgumentException("An account with this email already exists")
+        val result = NeonAuthClient.signUpEmail(cleanName, cleanEmail, password)
+        if (result.user.emailVerified) {
+            val profile = resolveLinkedUserProfile(result.user)
+            SessionManager.saveSession(profile, result.token)
+            SignUpOutcome.SignedIn(profile)
+        } else {
+            // If Console has "Verify at Sign-up" off, sign-up returns a session token without sending an OTP.
+            if (result.token != null) {
+                NeonAuthClient.sendVerificationOtp(cleanEmail)
+            }
+            SignUpOutcome.VerificationRequired(
+                email = cleanEmail,
+                infoMessage = "We sent a 6-digit verification code to $cleanEmail. Enter it below to verify your account."
+            )
         }
-
-        val id = UUID.randomUUID().toString()
-        val now = System.currentTimeMillis()
-        NeonDatabaseClient.execute(
-            sql = """
-                INSERT INTO users (id, display_name, email, password_hash, created_at, updated_at)
-                VALUES ($1, $2, $3, $4, $5, $6)
-            """.trimIndent(),
-            params = listOf(id, cleanName, cleanEmail, PasswordHasher.hash(password), now, now)
-        )
-        val profile = UserProfile(
-            uid = id,
-            displayName = cleanName,
-            email = cleanEmail,
-            createdAt = now,
-            updatedAt = now
-        )
-        SessionManager.saveSession(profile)
-        profile
     }
 
-    suspend fun requestPasswordReset(email: String): Result<String> = runCatching {
+    suspend fun verifyEmailOtp(email: String, code: String): Result<VerifyEmailOutcome> = runCatching {
+        val cleanEmail = email.trim().lowercase(Locale.ROOT)
+        val cleanCode = code.trim()
+        require(Validators.isValidEmail(cleanEmail)) { "Enter a valid email address" }
+        require(cleanCode.length == 6 && cleanCode.all(Char::isDigit)) {
+            "Enter the 6-digit verification code"
+        }
+
+        val result = NeonAuthClient.verifyEmailOtp(cleanEmail, cleanCode)
+        if (result.token != null) {
+            val profile = resolveLinkedUserProfile(result.user.copy(emailVerified = true))
+            SessionManager.saveSession(profile, result.token)
+            VerifyEmailOutcome.SignedIn(profile)
+        } else {
+            VerifyEmailOutcome.VerifiedNeedsSignIn(cleanEmail)
+        }
+    }
+
+    suspend fun resendVerificationOtp(email: String): Result<Unit> = runCatching {
         val cleanEmail = email.trim().lowercase(Locale.ROOT)
         require(Validators.isValidEmail(cleanEmail)) { "Enter a valid email address" }
+        NeonAuthClient.sendVerificationOtp(cleanEmail)
+    }
 
-        val userRow = NeonDatabaseClient.query(
-            sql = "SELECT id FROM users WHERE email = $1 LIMIT 1",
-            params = listOf(cleanEmail)
-        ).firstOrNull() ?: throw IllegalArgumentException("No account found for $cleanEmail")
-
-        val code = (100000 + SecureRandom().nextInt(900000)).toString()
-        val expiresAt = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(15)
-        NeonDatabaseClient.execute(
-            sql = """
-                INSERT INTO password_resets (id, user_id, code_hash, expires_at, used)
-                VALUES ($1, $2, $3, $4, FALSE)
-            """.trimIndent(),
-            params = listOf(
-                UUID.randomUUID().toString(),
-                userRow.getStringOrEmpty("id"),
-                PasswordHasher.hash(code),
-                expiresAt
-            )
-        )
-        code
+    suspend fun requestPasswordReset(email: String): Result<Unit> = runCatching {
+        val cleanEmail = email.trim().lowercase(Locale.ROOT)
+        require(Validators.isValidEmail(cleanEmail)) { "Enter a valid email address" }
+        NeonAuthClient.requestPasswordResetOtp(cleanEmail)
     }
 
     suspend fun resetPassword(email: String, code: String, newPassword: String): Result<Unit> = runCatching {
         val cleanEmail = email.trim().lowercase(Locale.ROOT)
+        val cleanCode = code.trim()
         require(Validators.isValidEmail(cleanEmail)) { "Enter a valid email address" }
-        require(code.trim().length == 6) { "Enter the 6-digit verification code" }
-        require(newPassword.length >= 6) { "New password must be at least 6 characters" }
-
-        val userRow = NeonDatabaseClient.query(
-            sql = "SELECT id FROM users WHERE email = $1 LIMIT 1",
-            params = listOf(cleanEmail)
-        ).firstOrNull() ?: throw IllegalArgumentException("No account found for $cleanEmail")
-        val userId = userRow.getStringOrEmpty("id")
-
-        val resetRow = NeonDatabaseClient.query(
-            sql = """
-                SELECT id, code_hash, expires_at, used
-                FROM password_resets
-                WHERE user_id = $1 AND used = FALSE AND expires_at > $2
-                ORDER BY expires_at DESC
-                LIMIT 1
-            """.trimIndent(),
-            params = listOf(userId, System.currentTimeMillis())
-        ).firstOrNull() ?: throw IllegalArgumentException("No active reset code found. Request a new code.")
-
-        require(PasswordHasher.verify(code.trim(), resetRow.getStringOrEmpty("code_hash"))) {
-            "Invalid verification code"
+        require(cleanCode.length == 6 && cleanCode.all(Char::isDigit)) {
+            "Enter the 6-digit verification code"
         }
-
-        NeonDatabaseClient.execute(
-            sql = "UPDATE users SET password_hash = $1, updated_at = $2 WHERE id = $3",
-            params = listOf(PasswordHasher.hash(newPassword), System.currentTimeMillis(), userId)
-        )
-        NeonDatabaseClient.execute(
-            sql = "UPDATE password_resets SET used = TRUE WHERE id = $1",
-            params = listOf(resetRow.getStringOrEmpty("id"))
-        )
+        require(newPassword.length >= 8) { "New password must be at least 8 characters" }
+        NeonAuthClient.resetPasswordWithOtp(cleanEmail, cleanCode, newPassword)
     }
 
-    fun signOut() {
+    suspend fun signOut() {
+        val token = SessionManager.getSessionToken()
         SessionManager.clearSession()
+        NeonAuthClient.signOut(token)
+    }
+
+    /**
+     * Links a verified Better Auth identity to an existing public.users row by email
+     * so existing bikes, service records, reminders, and media stay attached.
+     * For brand-new users, ensures a shadow row exists in public.users in case
+     * domain tables carry a foreign key constraint on users(id).
+     */
+    private suspend fun resolveLinkedUserProfile(authUser: NeonAuthUser): UserProfile {
+        val cleanEmail = authUser.email.trim().lowercase(Locale.ROOT)
+        val fallbackProfile = UserProfile(
+            uid = authUser.id,
+            displayName = authUser.name.ifBlank { cleanEmail.substringBefore('@') },
+            email = cleanEmail,
+            createdAt = authUser.createdAt,
+            updatedAt = authUser.updatedAt
+        )
+        if (!NeonDatabaseClient.isConfigured || !authUser.emailVerified) {
+            return fallbackProfile
+        }
+
+        val existingRows = NeonDatabaseClient.query(
+            sql = """
+                SELECT id, display_name, email, created_at, updated_at
+                FROM users
+                WHERE LOWER(email) = $1
+                LIMIT 1
+            """.trimIndent(),
+            params = listOf(cleanEmail)
+        )
+        val existing = existingRows.firstOrNull()
+        if (existing != null) {
+            return UserProfile(
+                uid = existing.getStringOrEmpty("id"),
+                displayName = existing.getStringOrEmpty("display_name").ifBlank { fallbackProfile.displayName },
+                email = cleanEmail,
+                createdAt = existing.getLongOrZero("created_at").takeIf { it > 0L } ?: fallbackProfile.createdAt,
+                updatedAt = existing.getLongOrZero("updated_at").takeIf { it > 0L } ?: fallbackProfile.updatedAt
+            )
+        }
+
+        runCatching {
+            val now = System.currentTimeMillis()
+            NeonDatabaseClient.execute(
+                sql = """
+                    INSERT INTO users (id, display_name, email, password_hash, created_at, updated_at)
+                    VALUES ($1, $2, $3, $4, $5, $6)
+                    ON CONFLICT DO NOTHING
+                """.trimIndent(),
+                params = listOf(
+                    authUser.id,
+                    fallbackProfile.displayName,
+                    cleanEmail,
+                    "!better-auth",
+                    now,
+                    now
+                )
+            )
+        }
+
+        return fallbackProfile
     }
 }
 

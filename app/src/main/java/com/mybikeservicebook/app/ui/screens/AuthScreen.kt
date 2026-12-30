@@ -55,10 +55,14 @@ private enum class AuthMode(val label: String) {
 @Composable
 fun AuthScreen(
     isLoading: Boolean,
+    pendingVerificationEmail: String?,
     errorMessage: String?,
     successMessage: String?,
     onSignIn: (email: String, password: String) -> Unit,
     onRegister: (name: String, email: String, password: String) -> Unit,
+    onVerifyEmailOtp: (email: String, code: String) -> Unit,
+    onResendVerificationOtp: (email: String) -> Unit,
+    onCancelVerification: () -> Unit,
     onRequestResetCode: (email: String) -> Unit,
     onResetPassword: (email: String, code: String, newPassword: String, onDone: () -> Unit) -> Unit,
     onTestConnection: () -> Unit,
@@ -69,6 +73,7 @@ fun AuthScreen(
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var resetCode by rememberSaveable { mutableStateOf("") }
+    var verificationCode by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
 
     Column(
@@ -104,7 +109,7 @@ fun AuthScreen(
             color = AppColors.Navy
         )
         Text(
-            text = "Connected online to Neon PostgreSQL",
+            text = "Neon PostgreSQL • Better Auth",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -112,149 +117,239 @@ fun AuthScreen(
         Spacer(Modifier.height(20.dp))
 
         ElevatedSectionCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AuthMode.entries.forEach { tab ->
-                    FilterChip(
-                        selected = mode == tab,
-                        onClick = {
-                            mode = tab
-                            onClearMessages()
-                        },
-                        label = { Text(tab.label) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
+            if (!pendingVerificationEmail.isNullOrBlank()) {
+                Text(text = "Verify your email", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Enter the 6-digit verification code sent to $pendingVerificationEmail.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
-            val heading = when (mode) {
-                AuthMode.SIGN_IN -> "Welcome back"
-                AuthMode.REGISTER -> "Create your garage"
-                AuthMode.RESET -> "Reset password"
-            }
-            val subheading = when (mode) {
-                AuthMode.SIGN_IN -> "Sign in with your email to access your private bike records."
-                AuthMode.REGISTER -> "Set up your account to store bikes, bills, and reminders in Neon PostgreSQL."
-                AuthMode.RESET -> "Enter the 6-digit verification code and your new password."
-            }
-
-            Text(text = heading, style = MaterialTheme.typography.titleMedium)
-            Text(
-                text = subheading,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            if (mode == AuthMode.REGISTER) {
                 OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Full Name") },
+                    value = verificationCode,
+                    onValueChange = { verificationCode = it.filter(Char::isDigit).take(6) },
+                    label = { Text("6-digit Verification Code") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
-            }
 
-            OutlinedTextField(
-                value = email,
-                onValueChange = { email = it },
-                label = { Text("Email Address") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            if (mode == AuthMode.RESET) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = resetCode,
-                        onValueChange = { resetCode = it.filter(Char::isDigit).take(6) },
-                        label = { Text("6-digit Code") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f)
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
                     )
-                    OutlinedButton(
-                        onClick = { onRequestResetCode(email) },
-                        enabled = !isLoading
-                    ) {
-                        Text("Get Code")
+                }
+                if (!successMessage.isNullOrBlank()) {
+                    Text(
+                        text = successMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.Success
+                    )
+                }
+
+                Button(
+                    onClick = { onVerifyEmailOtp(pendingVerificationEmail, verificationCode) },
+                    enabled = !isLoading,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.Navy),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            color = AppColors.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Text("Verify Email")
                     }
                 }
-            }
 
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                label = { Text(if (mode == AuthMode.RESET) "New Password" else "Password") },
-                singleLine = true,
-                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                trailingIcon = {
-                    IconButton(onClick = { showPassword = !showPassword }) {
-                        Icon(
-                            imageVector = if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                            contentDescription = "Toggle password visibility"
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onResendVerificationOtp(pendingVerificationEmail) },
+                        enabled = !isLoading,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Resend Code")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            verificationCode = ""
+                            mode = AuthMode.SIGN_IN
+                            onCancelVerification()
+                        },
+                        enabled = !isLoading,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Back to Sign In")
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AuthMode.entries.forEach { tab ->
+                        FilterChip(
+                            selected = mode == tab,
+                            onClick = {
+                                mode = tab
+                                onClearMessages()
+                            },
+                            label = { Text(tab.label) },
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
+                }
 
-            if (!errorMessage.isNullOrBlank()) {
-                Text(
-                    text = errorMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-            if (!successMessage.isNullOrBlank()) {
-                Text(
-                    text = successMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AppColors.Success
-                )
-            }
+                val heading = when (mode) {
+                    AuthMode.SIGN_IN -> "Welcome back"
+                    AuthMode.REGISTER -> "Create your garage"
+                    AuthMode.RESET -> "Reset password"
+                }
+                val subheading = when (mode) {
+                    AuthMode.SIGN_IN -> "Sign in with your email to access your private bike records."
+                    AuthMode.REGISTER -> "Set up your account. We'll email you a 6-digit code to verify it."
+                    AuthMode.RESET -> "Tap Get Code to receive a 6-digit OTP by email, then set a new password."
+                }
 
-            Button(
-                onClick = {
-                    when (mode) {
-                        AuthMode.SIGN_IN -> onSignIn(email, password)
-                        AuthMode.REGISTER -> onRegister(name, email, password)
-                        AuthMode.RESET -> onResetPassword(email, resetCode, password) {
-                            password = ""
-                            resetCode = ""
-                            mode = AuthMode.SIGN_IN
+                Text(text = heading, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = subheading,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (mode == AuthMode.REGISTER) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Full Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Email Address") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (mode == AuthMode.RESET) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = resetCode,
+                            onValueChange = { resetCode = it.filter(Char::isDigit).take(6) },
+                            label = { Text("6-digit Code") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = { onRequestResetCode(email) },
+                            enabled = !isLoading
+                        ) {
+                            Text("Get Code")
                         }
                     }
-                },
-                enabled = !isLoading,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Navy),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        color = AppColors.White,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(20.dp)
-                    )
-                } else {
-                    Text(
-                        when (mode) {
-                            AuthMode.SIGN_IN -> "Sign In"
-                            AuthMode.REGISTER -> "Create Account"
-                            AuthMode.RESET -> "Update Password"
+                }
+
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = {
+                        Text(
+                            when (mode) {
+                                AuthMode.RESET -> "New Password (min 8 chars)"
+                                AuthMode.REGISTER -> "Password (min 8 chars)"
+                                AuthMode.SIGN_IN -> "Password"
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = "Toggle password visibility"
+                            )
                         }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
                     )
+                }
+                if (!successMessage.isNullOrBlank()) {
+                    Text(
+                        text = successMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.Success
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        when (mode) {
+                            AuthMode.SIGN_IN -> onSignIn(email, password)
+                            AuthMode.REGISTER -> {
+                                verificationCode = ""
+                                onRegister(name, email, password)
+                            }
+                            AuthMode.RESET -> onResetPassword(email, resetCode, password) {
+                                password = ""
+                                resetCode = ""
+                                mode = AuthMode.SIGN_IN
+                            }
+                        }
+                    },
+                    enabled = !isLoading,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.Navy),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            color = AppColors.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Text(
+                            when (mode) {
+                                AuthMode.SIGN_IN -> "Sign In"
+                                AuthMode.REGISTER -> "Create Account"
+                                AuthMode.RESET -> "Update Password"
+                            }
+                        )
+                    }
                 }
             }
 
@@ -269,7 +364,7 @@ fun AuthScreen(
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )
-                Text("  Test Neon DB Connection")
+                Text("  Test Neon DB & Auth")
             }
         }
         Spacer(Modifier.height(24.dp))

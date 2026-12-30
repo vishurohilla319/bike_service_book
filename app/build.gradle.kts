@@ -28,11 +28,32 @@ android {
         applicationId = "com.mybikeservicebook.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.0.2"
+        versionCode = 5
+        versionName = "2.1.0"
 
         buildConfigField("String", "NEON_SQL_URL", buildConfigString("NEON_SQL_URL"))
         buildConfigField("String", "NEON_CONNECTION_STRING", buildConfigString("NEON_CONNECTION_STRING"))
+        buildConfigField(
+            "String",
+            "NEON_AUTH_URL",
+            buildConfigString(
+                "NEON_AUTH_URL",
+                "https://ep-plain-brook-bnttjzvm.neonauth.c-10.us-east-2.aws.neon.tech/neondb/auth"
+            )
+        )
+        buildConfigField(
+            "String",
+            "NEON_JWKS_URL",
+            buildConfigString(
+                "NEON_JWKS_URL",
+                "https://ep-plain-brook-bnttjzvm.neonauth.c-10.us-east-2.aws.neon.tech/neondb/auth/.well-known/jwks.json"
+            )
+        )
+        buildConfigField(
+            "String",
+            "NEON_AUTH_ORIGIN",
+            buildConfigString("NEON_AUTH_ORIGIN", "http://localhost:3000")
+        )
 
         vectorDrawables {
             useSupportLibrary = true

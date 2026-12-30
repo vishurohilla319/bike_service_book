@@ -13,11 +13,14 @@ import com.mybikeservicebook.app.data.model.PendingBillUpload
 import com.mybikeservicebook.app.data.model.ReminderDueStatus
 import com.mybikeservicebook.app.data.model.ServiceRecord
 import com.mybikeservicebook.app.data.model.UserProfile
+import com.mybikeservicebook.app.data.remote.NeonAuthException
 import com.mybikeservicebook.app.data.repository.AuthRepository
 import com.mybikeservicebook.app.data.repository.BikeRepository
 import com.mybikeservicebook.app.data.repository.MediaRepository
 import com.mybikeservicebook.app.data.repository.ReminderRepository
 import com.mybikeservicebook.app.data.repository.ServiceRecordRepository
+import com.mybikeservicebook.app.data.repository.SignUpOutcome
+import com.mybikeservicebook.app.data.repository.VerifyEmailOutcome
 import com.mybikeservicebook.app.domain.AnalyticsCalculator
 import com.mybikeservicebook.app.domain.ExpenseSummary
 import com.mybikeservicebook.app.domain.Formatters
@@ -31,6 +34,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Calendar
+import java.util.Locale
 
 data class MainUiState(
     val currentUser: UserProfile? = null,
@@ -40,6 +44,7 @@ data class MainUiState(
     val reminders: List<MaintenanceReminder> = emptyList(),
     val historyFilter: ServiceHistoryFilter = ServiceHistoryFilter(),
     val reportYear: Int = Calendar.getInstance().get(Calendar.YEAR),
+    val pendingVerificationEmail: String? = null,
     val isLoading: Boolean = false,
     val loadError: String? = null,
     val errorMessage: String? = null,
@@ -122,28 +127,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, successMessage = null) }
             authRepository.testConnection()
-                .onSuccess { ok ->
-                    if (ok) {
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                successMessage = "Neon PostgreSQL connection verified"
-                            )
-                        }
-                    } else {
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                errorMessage = "Neon DB responded unexpectedly to health check"
-                            )
-                        }
+                .onSuccess { message ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            successMessage = message
+                        )
                     }
                 }
                 .onFailure { err ->
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            errorMessage = err.message ?: "Cannot reach Neon PostgreSQL"
+                            errorMessage = err.message ?: "Cannot reach Neon services"
                         )
                     }
                 }
@@ -158,6 +154,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             currentUser = user,
+                            pendingVerificationEmail = null,
                             isLoading = false,
                             successMessage = "Signed in to Neon Garage"
                         )
@@ -166,8 +163,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ReminderNotificationHelper.triggerImmediateCheck(getApplication())
                 }
                 .onFailure { err ->
+                    val needsVerification = err is NeonAuthException && err.code == "EMAIL_NOT_VERIFIED"
+                    val cleanEmail = email.trim().lowercase(Locale.ROOT)
                     _uiState.update {
-                        it.copy(isLoading = false, errorMessage = err.message ?: "Sign in failed")
+                        it.copy(
+                            isLoading = false,
+                            pendingVerificationEmail = if (needsVerification) cleanEmail else it.pendingVerificationEmail,
+                            errorMessage = err.message ?: "Sign in failed"
+                        )
                     }
                 }
         }
@@ -177,17 +180,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, successMessage = null) }
             authRepository.register(name, email, password)
-                .onSuccess { user ->
-                    _uiState.update {
-                        it.copy(
-                            currentUser = user,
-                            bikes = emptyList(),
-                            selectedBikeId = null,
-                            serviceRecords = emptyList(),
-                            reminders = emptyList(),
-                            isLoading = false,
-                            successMessage = "Account created in Neon DB"
-                        )
+                .onSuccess { outcome ->
+                    when (outcome) {
+                        is SignUpOutcome.SignedIn -> {
+                            _uiState.update {
+                                it.copy(
+                                    currentUser = outcome.profile,
+                                    pendingVerificationEmail = null,
+                                    bikes = emptyList(),
+                                    selectedBikeId = null,
+                                    serviceRecords = emptyList(),
+                                    reminders = emptyList(),
+                                    isLoading = false,
+                                    successMessage = "Account created in Neon Better Auth"
+                                )
+                            }
+                            refreshAll()
+                        }
+                        is SignUpOutcome.VerificationRequired -> {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    pendingVerificationEmail = outcome.email,
+                                    successMessage = outcome.infoMessage
+                                )
+                            }
+                        }
                     }
                 }
                 .onFailure { err ->
@@ -198,15 +216,83 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun requestPasswordReset(email: String) {
+    fun verifyEmailOtp(email: String, code: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, successMessage = null) }
-            authRepository.requestPasswordReset(email)
-                .onSuccess { code ->
+            authRepository.verifyEmailOtp(email, code)
+                .onSuccess { outcome ->
+                    when (outcome) {
+                        is VerifyEmailOutcome.SignedIn -> {
+                            _uiState.update {
+                                it.copy(
+                                    currentUser = outcome.profile,
+                                    pendingVerificationEmail = null,
+                                    bikes = emptyList(),
+                                    selectedBikeId = null,
+                                    serviceRecords = emptyList(),
+                                    reminders = emptyList(),
+                                    isLoading = false,
+                                    successMessage = "Email verified. Welcome to Neon Garage!"
+                                )
+                            }
+                            refreshAll()
+                            ReminderNotificationHelper.triggerImmediateCheck(getApplication())
+                        }
+                        is VerifyEmailOutcome.VerifiedNeedsSignIn -> {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    pendingVerificationEmail = null,
+                                    successMessage = "Email verified for ${outcome.email}. You can now sign in."
+                                )
+                            }
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = err.message ?: "Verification failed")
+                    }
+                }
+        }
+    }
+
+    fun resendVerificationOtp(email: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, successMessage = null) }
+            authRepository.resendVerificationOtp(email)
+                .onSuccess {
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            successMessage = "Verification code generated (valid 15 min): $code"
+                            successMessage = "A new 6-digit verification code has been sent to ${email.trim().lowercase(Locale.ROOT)}."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = err.message ?: "Could not resend code")
+                    }
+                }
+        }
+    }
+
+    fun cancelEmailVerification() {
+        _uiState.update {
+            it.copy(pendingVerificationEmail = null, errorMessage = null, successMessage = null)
+        }
+    }
+
+    fun requestPasswordReset(email: String) {
+        viewModelScope.launch {
+            val cleanEmail = email.trim().lowercase(Locale.ROOT)
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, successMessage = null) }
+            authRepository.requestPasswordReset(cleanEmail)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            successMessage = "If an account exists for $cleanEmail, a 6-digit reset code has been sent to your email."
                         )
                     }
                 }
@@ -240,8 +326,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun signOut() {
-        authRepository.signOut()
-        _uiState.value = MainUiState()
+        viewModelScope.launch {
+            authRepository.signOut()
+            _uiState.value = MainUiState()
+        }
     }
 
     fun refreshAll() {

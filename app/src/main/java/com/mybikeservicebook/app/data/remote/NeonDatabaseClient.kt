@@ -32,7 +32,7 @@ class NeonDatabaseException(message: String, cause: Throwable? = null) : Excepti
  * When carrier/system DNS fails (common intermittently on 5G/mobile data), falls back to
  * DNS-over-HTTPS via direct IPs (1.1.1.1 / 8.8.8.8) and finally to last-known cached IPs.
  */
-private object ResilientNeonDns : Dns {
+internal object ResilientNeonDns : Dns {
     private const val CACHE_TTL_MILLIS = 24L * 60L * 60L * 1000L // 24 hours
     private val gson = Gson()
     private val cache = ConcurrentHashMap<String, CachedEntry>()

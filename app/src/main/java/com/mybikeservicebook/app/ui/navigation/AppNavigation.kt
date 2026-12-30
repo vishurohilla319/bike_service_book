@@ -86,10 +86,14 @@ fun BikeServiceBookRoot(viewModel: MainViewModel = viewModel()) {
     if (state.currentUser == null) {
         AuthScreen(
             isLoading = state.isLoading,
+            pendingVerificationEmail = state.pendingVerificationEmail,
             errorMessage = state.errorMessage,
             successMessage = state.successMessage,
             onSignIn = viewModel::signIn,
             onRegister = viewModel::register,
+            onVerifyEmailOtp = viewModel::verifyEmailOtp,
+            onResendVerificationOtp = viewModel::resendVerificationOtp,
+            onCancelVerification = viewModel::cancelEmailVerification,
             onRequestResetCode = viewModel::requestPasswordReset,
             onResetPassword = viewModel::resetPassword,
             onTestConnection = viewModel::testNeonConnection,
