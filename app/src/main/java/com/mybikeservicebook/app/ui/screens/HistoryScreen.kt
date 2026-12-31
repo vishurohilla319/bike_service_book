@@ -6,10 +6,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -19,7 +21,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -29,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -53,6 +59,7 @@ import com.mybikeservicebook.app.ui.components.PillTag
 import com.mybikeservicebook.app.ui.components.ServiceTypeBadge
 import com.mybikeservicebook.app.ui.theme.AppColors
 import com.mybikeservicebook.app.ui.theme.MonoTextStyles
+import com.mybikeservicebook.app.util.ExportFormat
 
 @Composable
 fun HistoryScreen(
@@ -62,7 +69,8 @@ fun HistoryScreen(
     onUpdateFilter: (ServiceHistoryFilter) -> Unit,
     onOpenRecord: (String) -> Unit,
     onDeleteRecord: (ServiceRecord) -> Unit,
-    onAddRecord: () -> Unit
+    onAddRecord: () -> Unit,
+    onExportClick: (ExportFormat) -> Unit
 ) {
     var showFilters by remember { mutableStateOf(false) }
     var recordToDelete by remember { mutableStateOf<ServiceRecord?>(null) }
@@ -184,6 +192,36 @@ fun HistoryScreen(
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (records.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${records.size} ${if (records.size == 1) "record" else "records"}${if (filter.isActive) " (filtered)" else ""}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ExportChipButton(
+                            label = "Excel",
+                            icon = Icons.Filled.TableChart,
+                            accentColor = AppColors.Success,
+                            onClick = { onExportClick(ExportFormat.EXCEL) }
+                        )
+                        ExportChipButton(
+                            label = "PDF",
+                            icon = Icons.Filled.PictureAsPdf,
+                            accentColor = AppColors.BurntOrange,
+                            onClick = { onExportClick(ExportFormat.PDF) }
                         )
                     }
                 }
@@ -319,5 +357,39 @@ fun HistoryScreen(
                 TextButton(onClick = { recordToDelete = null }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun ExportChipButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accentColor: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = accentColor.copy(alpha = 0.10f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, accentColor.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = "Export $label",
+                tint = accentColor,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.Navy
+            )
+        }
     }
 }

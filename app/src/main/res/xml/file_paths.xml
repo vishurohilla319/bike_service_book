@@ -6,6 +6,9 @@
     <cache-path
         name="bill_downloads"
         path="bills/" />
+    <cache-path
+        name="exports"
+        path="exports/" />
     <files-path
         name="internal_bikes"
         path="bikes/" />

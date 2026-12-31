@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Notifications
@@ -59,6 +60,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.mybikeservicebook.app.ui.components.ExportServiceHistoryDialog
 import com.mybikeservicebook.app.ui.screens.AddEditBikeScreen
 import com.mybikeservicebook.app.ui.screens.AddEditRecordScreen
 import com.mybikeservicebook.app.ui.screens.AuthScreen
@@ -69,6 +71,7 @@ import com.mybikeservicebook.app.ui.screens.RemindersScreen
 import com.mybikeservicebook.app.ui.screens.ReportsScreen
 import com.mybikeservicebook.app.ui.theme.AppColors
 import com.mybikeservicebook.app.ui.viewmodel.MainViewModel
+import com.mybikeservicebook.app.util.ExportFormat
 
 private enum class MainTab(val route: String, val label: String, val icon: ImageVector) {
     DASHBOARD("dashboard", "Dashboard", Icons.Filled.Dashboard),
@@ -112,6 +115,8 @@ fun BikeServiceBookRoot(viewModel: MainViewModel = viewModel()) {
     var showSignOutDialog by remember { mutableStateOf(false) }
     var showAddReminderDialog by remember { mutableStateOf(false) }
     var showDeleteRecordDialog by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var exportInitialFormat by remember { mutableStateOf(ExportFormat.PDF) }
 
     LaunchedEffect(state.errorMessage, state.successMessage) {
         val message = state.errorMessage ?: state.successMessage
@@ -216,6 +221,19 @@ fun BikeServiceBookRoot(viewModel: MainViewModel = viewModel()) {
                 },
                 actions = {
                     if (isMainTab) {
+                        if ((currentRoute == MainTab.HISTORY.route || currentRoute == MainTab.REPORTS.route) &&
+                            state.selectedBike != null
+                        ) {
+                            IconButton(onClick = {
+                                exportInitialFormat = ExportFormat.PDF
+                                showExportDialog = true
+                            }) {
+                                Icon(
+                                    Icons.Filled.FileDownload,
+                                    contentDescription = "Export Service History"
+                                )
+                            }
+                        }
                         IconButton(onClick = {
                             navController.navigate(MainTab.REMINDERS.route) {
                                 launchSingleTop = true
@@ -332,7 +350,11 @@ fun BikeServiceBookRoot(viewModel: MainViewModel = viewModel()) {
                     onUpdateFilter = viewModel::updateHistoryFilter,
                     onOpenRecord = { id -> navController.navigate("record_details/$id") },
                     onDeleteRecord = { record -> viewModel.deleteServiceRecord(record) },
-                    onAddRecord = { navController.navigate("add_record") }
+                    onAddRecord = { navController.navigate("add_record") },
+                    onExportClick = { format ->
+                        exportInitialFormat = format
+                        showExportDialog = true
+                    }
                 )
             }
 
@@ -354,7 +376,11 @@ fun BikeServiceBookRoot(viewModel: MainViewModel = viewModel()) {
                     selectedBike = state.selectedBike,
                     summary = state.expenseSummary,
                     reportYear = state.reportYear,
-                    onYearChange = viewModel::setReportYear
+                    onYearChange = viewModel::setReportYear,
+                    onExportClick = { format ->
+                        exportInitialFormat = format
+                        showExportDialog = true
+                    }
                 )
             }
 
@@ -466,6 +492,41 @@ fun BikeServiceBookRoot(viewModel: MainViewModel = viewModel()) {
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteRecordDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    val activeBike = state.selectedBike
+    if (showExportDialog && activeBike != null) {
+        ExportServiceHistoryDialog(
+            bike = activeBike,
+            allRecords = state.serviceRecords,
+            filteredRecords = state.filteredRecords,
+            filter = state.historyFilter,
+            initialFormat = exportInitialFormat,
+            isExporting = state.isExporting,
+            onDismiss = { showExportDialog = false },
+            onSaveToUri = { uri, records, filterLabel, format ->
+                viewModel.exportServiceHistoryToUri(
+                    context = context,
+                    destinationUri = uri,
+                    bike = activeBike,
+                    records = records,
+                    filterLabel = filterLabel,
+                    format = format,
+                    onDone = { showExportDialog = false }
+                )
+            },
+            onShareOrOpen = { action, records, filterLabel, format ->
+                viewModel.exportServiceHistoryAndHandle(
+                    context = context,
+                    action = action,
+                    bike = activeBike,
+                    records = records,
+                    filterLabel = filterLabel,
+                    format = format,
+                    onDone = { showExportDialog = false }
+                )
             }
         )
     }

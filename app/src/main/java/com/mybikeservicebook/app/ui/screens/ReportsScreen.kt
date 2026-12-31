@@ -6,21 +6,29 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -37,6 +45,7 @@ import com.mybikeservicebook.app.ui.components.ElevatedSectionCard
 import com.mybikeservicebook.app.ui.components.EmptyFeatureState
 import com.mybikeservicebook.app.ui.theme.AppColors
 import com.mybikeservicebook.app.ui.theme.MonoTextStyles
+import com.mybikeservicebook.app.util.ExportFormat
 import kotlin.math.roundToInt
 
 @Composable
@@ -44,7 +53,8 @@ fun ReportsScreen(
     selectedBike: Bike?,
     summary: ExpenseSummary,
     reportYear: Int,
-    onYearChange: (Int) -> Unit
+    onYearChange: (Int) -> Unit,
+    onExportClick: (ExportFormat) -> Unit
 ) {
     if (selectedBike == null) {
         EmptyFeatureState(
@@ -244,6 +254,50 @@ fun ReportsScreen(
                             AppColors.Tertiary,
                             "Other / Consumables: $otherPct% (${Formatters.currency(summary.totalOtherCost)})"
                         )
+                    }
+                }
+            }
+        }
+
+        // Export Service History card
+        item {
+            ElevatedSectionCard(
+                title = "Export Service History",
+                subtitle = "Download or share all maintenance records for ${selectedBike.shortName}"
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onExportClick(ExportFormat.EXCEL) },
+                        enabled = summary.serviceCount > 0,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.TableChart,
+                            contentDescription = null,
+                            tint = if (summary.serviceCount > 0) AppColors.Success else AppColors.Outline,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Excel")
+                    }
+                    Button(
+                        onClick = { onExportClick(ExportFormat.PDF) },
+                        enabled = summary.serviceCount > 0,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = AppColors.Navy),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.PictureAsPdf,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("PDF")
                     }
                 }
             }

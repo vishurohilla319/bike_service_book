@@ -27,12 +27,17 @@ import com.mybikeservicebook.app.domain.Formatters
 import com.mybikeservicebook.app.domain.ReminderEvaluator
 import com.mybikeservicebook.app.domain.ServiceHistoryFilter
 import com.mybikeservicebook.app.notifications.ReminderNotificationHelper
+import com.mybikeservicebook.app.ui.components.ExportAction
+import com.mybikeservicebook.app.util.ExportFormat
 import com.mybikeservicebook.app.util.MediaStorageHelper
+import com.mybikeservicebook.app.util.ServiceHistoryExporter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.Locale
 
@@ -46,6 +51,7 @@ data class MainUiState(
     val reportYear: Int = Calendar.getInstance().get(Calendar.YEAR),
     val pendingVerificationEmail: String? = null,
     val isLoading: Boolean = false,
+    val isExporting: Boolean = false,
     val loadError: String? = null,
     val errorMessage: String? = null,
     val successMessage: String? = null
@@ -612,5 +618,106 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setReportYear(year: Int) {
         _uiState.update { it.copy(reportYear = year.coerceIn(2000, 2100)) }
+    }
+
+    fun exportServiceHistoryToUri(
+        context: Context,
+        destinationUri: Uri,
+        bike: Bike,
+        records: List<ServiceRecord>,
+        filterLabel: String?,
+        format: ExportFormat,
+        onDone: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExporting = true, errorMessage = null) }
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    ServiceHistoryExporter.writeToUri(
+                        context = context,
+                        destinationUri = destinationUri,
+                        bike = bike,
+                        records = records,
+                        filterLabel = filterLabel,
+                        format = format
+                    )
+                }
+            }
+            result.onSuccess { count ->
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        successMessage = "Saved $count ${if (count == 1) "record" else "records"} as ${format.label}"
+                    )
+                }
+                onDone()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        errorMessage = err.message ?: "Failed to export ${format.shortLabel} file"
+                    )
+                }
+            }
+        }
+    }
+
+    fun exportServiceHistoryAndHandle(
+        context: Context,
+        action: ExportAction,
+        bike: Bike,
+        records: List<ServiceRecord>,
+        filterLabel: String?,
+        format: ExportFormat,
+        onDone: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExporting = true, errorMessage = null) }
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    ServiceHistoryExporter.exportToCache(
+                        context = context,
+                        bike = bike,
+                        records = records,
+                        filterLabel = filterLabel,
+                        format = format
+                    )
+                }
+            }
+            result.onSuccess { export ->
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        successMessage = when (action) {
+                            ExportAction.SHARE -> "${format.shortLabel} report ready to share"
+                            ExportAction.OPEN -> "Opening ${format.shortLabel} report"
+                            ExportAction.SAVE -> "Exported ${export.fileName}"
+                        }
+                    )
+                }
+                onDone()
+                when (action) {
+                    ExportAction.SHARE -> ServiceHistoryExporter.shareExport(
+                        context = context,
+                        file = export.file,
+                        format = export.format,
+                        bikeName = bike.displayName
+                    )
+                    ExportAction.OPEN -> ServiceHistoryExporter.openExport(
+                        context = context,
+                        file = export.file,
+                        format = export.format
+                    )
+                    ExportAction.SAVE -> Unit
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        errorMessage = err.message ?: "Failed to generate ${format.shortLabel} file"
+                    )
+                }
+            }
+        }
     }
 }
